@@ -19,5 +19,8 @@ assert.match(main.innerHTML,/Test/)
 go(2);await trail();assert.match($('section').innerHTML,/12 samples/)
 go(3);await act('chat',{msg:'<script>'});assert.match(main.innerHTML,/&#60;script&#62;/)
 go(4);await invite();assert.match($('#invite').innerHTML,/DEMO-ONLY/)
+assert.match(main.innerHTML,/Join requests/);$('#pin0').value='123456';await review(0,true);assert.equal(state.people.length,4);assert.equal(state.requests.length,0)
+waiting({pairing:'012345',seconds:123});assert.match(main.innerHTML,/012345/);assert.equal($('nav').innerHTML,'')
+
 await act('leave');assert.equal(state,null)
 })()`,context).then(()=>console.log('UI logic passed'))

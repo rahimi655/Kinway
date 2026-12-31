@@ -18,9 +18,10 @@ public class Main extends Activity {
         SharedPreferences p=prefs(c);
         String action=data.getString("action");
         boolean setup=action.equals("create")||action.equals("join");
-        String host=setup?data.getString("host").trim():p.getString("host","");
+        boolean probe=action.equals("capabilities");
+        String host=(setup||probe)?data.getString("host").trim():p.getString("host","");
         if(!host.matches("https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?"))throw new IOException();
-        if(!setup)data.put("token",p.getString("token",""));
+        if(!setup&&!probe)data.put("token",p.getString("token",""));
         HttpsURLConnection h=(HttpsURLConnection)new URL(host+"/api").openConnection();
         try{
             h.setInstanceFollowRedirects(false);
@@ -38,8 +39,11 @@ public class Main extends Activity {
                 p.edit().clear().putString("host",host).putString("token",r.getString("token")).putString("me",r.getString("me")).commit();
                 r.remove("token");
             }
-            if((action.equals("leave")&&!r.has("error"))||"Access revoked".equals(r.optString("error"))){
+            if(((action.equals("leave")||action.equals("cancel"))&&!r.has("error"))||"Access revoked".equals(r.optString("error"))){
                 p.edit().clear().commit();c.stopService(new Intent(c,Share.class));
+            }
+            if(action.equals("state")&&!r.has("error")){
+                p.edit().putBoolean("approved",r.optBoolean("approvalRequired")&&!r.optBoolean("pending")).apply();
             }
             return r;
         }finally{h.disconnect();}
@@ -56,7 +60,7 @@ public class Main extends Activity {
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.getSettings().setJavaScriptEnabled(true);
-        web.getSettings().setUserAgentString("Kinway/0.2 (app.kinway) "+web.getSettings().getUserAgentString());
+        web.getSettings().setUserAgentString("Kinway/0.3 (app.kinway) "+web.getSettings().getUserAgentString());
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient(){
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){return true;}
@@ -99,7 +103,7 @@ public class Main extends Activity {
     public void onRequestPermissionsResult(int code,String[] names,int[] results){
         super.onRequestPermissionsResult(code,names,results);
         if(code!=7)return;
-        if(checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0&&getSystemService(NotificationManager.class).areNotificationsEnabled()&&prefs(this).contains("token")){
+        if(checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0&&getSystemService(NotificationManager.class).areNotificationsEnabled()&&prefs(this).contains("token")&&prefs(this).getBoolean("approved",false)){
             startForegroundService(new Intent(this,Share.class));
         }else android.widget.Toast.makeText(this,"Allow location and notifications to share",1).show();
     }

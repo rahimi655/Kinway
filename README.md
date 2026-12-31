@@ -1,4 +1,17 @@
-# Kinway 0.2 · Driving updates
+# Kinway 0.3 · Private circles without accounts
+
+No email, phone number, Google sign-in or password is required. A private circle is separate from other circles on the same server. The server issues each installation a random access key and stores its digest. One installation holds one membership at a time. Keep your device locked. Server operators can still read stored data. This is access control, not end-to-end encryption.
+
+1. Update the private Python server and all Android clients together. The server creates the requests table on startup and retains existing members. Review existing members and remove anyone who should no longer have access. The new client checks for approval support before enrollment.
+2. Owner opens Circle and creates a single-use invitation. Send the server address and invite to the intended person privately. The invite expires after 15 minutes. Revoking an unused invite does not cancel submitted requests.
+3. Applicant enters the server address, a display name and the invite, then selects Request to join. Only the applicant sees the six-digit verification code. The owner should get it in person or through a separate trusted channel. Display names can be copied.
+4. Owner opens Circle, taps Refresh circle, enters the code and selects Approve. Deny unknown requests. Pending users can only check their own request or cancel. A request expires in 15 minutes. Denial, cancellation and expiry require a new invitation.
+5. The waiting screen checks automatically while open. Approval grants access to shared locations, places, messages and up to 30 days of retained history. Location sharing remains off until the new member enables it. Removing a member stops further server access. It cannot recall previously seen or copied information.
+6. There is no account recovery. Before changing phones, have the new phone approved and plan ownership transfer. On owner departure ownership passes to the oldest remaining member and outstanding invites and requests are cleared. Losing the sole owner's device can require creating a new circle.
+
+Try the demo in Circle with the simulated applicant Sam and code 123456. Real requests have random codes. The server must be running for live approvals.
+
+## Driving updates
 
 **Start with the demo.** Open the included HTML in a browser and select Explore a sample circle. Ahmad’s simulated driving card shows 67 mph, an estimated 65 mph limit, direction, street, city, state, battery and sample age. Tap Find to switch members. The streets, limits and readings in the demo are examples only.
 
@@ -58,7 +71,7 @@ Restrict access to your test devices via a private network or firewall. Keep por
 
 ## Two-phone acceptance test
 
-1. Phone A enters the HTTPS origin without a path, chooses a name and creates a circle. In Circle, create an invite. Send the address and code privately. Phone B joins within 15 minutes. Each invite replaces the previous one. Verify reuse fails.
+1. Phone A enters the HTTPS origin without a path, chooses a name and creates a circle. In Circle, create an invite. Send the address and code privately. Phone B submits a request within 15 minutes. Verify Phone B cannot see the circle, then have Phone A refresh Circle, enter Phone B’s code and approve. Each invite replaces the previous one. Verify reuse fails.
 2. Both phones start with sharing off. On each consenting phone tap Start sharing, enable location and notifications, and check for the ongoing notification. Check for fixes outdoors. Verify timestamps, accuracy, speed and battery. Lock both phones and check again after several minutes.
 3. Owner saves a place. Walk across its boundary with good GPS reception. The first reliable sample sets the baseline. Look for arrival and departure events. Check the Feed for messages, check-ins and a prearranged simulated SOS. Verify low battery alerts on crossing 15%.
 4. Check History for rolling 24-hour windows. Pause from the notification, then verify the other phone clears the latest position. Erase data and check that history and messages disappear. Remove the second member and verify access is revoked.

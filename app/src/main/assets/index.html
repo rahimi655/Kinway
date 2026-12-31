@@ -16,26 +16,28 @@ async function api(action,data={}){
  if(demo)return sample(action,data)
  if(!native)throw Error('Live mode requires the Android app.')
  let id=++serial,r=await new Promise(done=>{pending[id]=done;native.send(id,JSON.stringify({...data,action}))})
- if(r.error){if(r.error==='Access revoked')home();throw Error(r.error)}
+ if(r.error){if(r.error==='Access revoked'){home();throw Error('Access ended. Ask the owner for a new invite.')} throw Error(r.error)}
  return r
 }
 window.onunhandledrejection=e=>toast(e.reason.message)
 function home(){
  epoch++;demo=false;state=null;center=null;focusId=null;page=0;historyPoints=[];$('nav').innerHTML='';$('#status').textContent='Private circles'
  main.innerHTML=`<div class="pad"><div class="hero"><h1>Stay close,<br>wherever you go.</h1><p>See your people on one map. You choose when to share.</p><button class="soft" onclick="preview()">Explore a sample circle →</button></div>
- <h2>Set up your circle</h2><label>Trusted server<input id="host" type="url" placeholder="https://family.example.org"></label><label>Your name<input id="name" maxlength="30" placeholder="First name"></label>
- <button class="full" onclick="setup(false)">Create a circle</button><input id="code" placeholder="One-time invitation code"><button class="full soft" onclick="setup(true)">Join with code</button><p class="sub">Use a Kinway server you trust. The operator can read your data. Members can see shared locations, places, messages and up to 30 days of history. Sharing starts off. Android address lookup may share coordinates with the device geocoder. Map tiles from OpenStreetMap reveal the viewed area to its provider.</p></div>`
+ <h2>Create or join a private circle</h2><label>Trusted server<input id="host" type="url" placeholder="https://family.example.org"></label><label>Display name<input id="name" maxlength="30" placeholder="First name"></label>
+ <button class="full" onclick="setup(false)">Create a circle</button><input id="code" placeholder="One-time invitation code"><button class="full soft" onclick="setup(true)">Request to join</button><p class="sub">No sign-up required. A one-time invite and owner approval are required to join. Your device holds your access key. Uninstalling can lose access. Use a Kinway server you trust. The operator can read your data. Members can see shared locations, places, messages and up to 30 days of history. Sharing starts off. Android address lookup may share coordinates with the device geocoder. Map tiles from OpenStreetMap reveal the viewed area to its provider.</p></div>`
 }
 async function setup(join){
  let host=$('#host').value.trim().replace(/\/$/,''),name=$('#name').value.trim(),code=$('#code').value.trim()
  if(!/^https:\/\/[\w.-]+(:\d+)?$/.test(host)||!name||join&&!code)return toast('Enter a valid HTTPS origin, name and any required invite.')
  if(window.connecting)return
  window.connecting=true
- try{await api(join?'join':'create',{name,host,code});await refresh()}finally{window.connecting=false}
+ try{
+  if(!(await api('capabilities',{host})).approvalRequired)throw Error('Update the server to support private approvals.')
+  await api(join?'join':'create',{name,host,code});await refresh()}finally{window.connecting=false}
 }
 function preview(){
  demo=true;sharing=false
- state={me:'a',people:['You','Maya','Ahmad'].map((name,i)=>({name,id:'abc'[i],owner:i===0,fix:{lat:29.783+[0,.005,-.004][i],lon:-95.47+[0,-.009,.008][i],t:now()-[0,70,3][i],battery:[86,63,78][i],speed:i===2?67:0,accuracy:8,
+ state={me:'a',approvalRequired:true,requests:[{id:'r',name:'Sam',seconds:870}],people:['You','Maya','Ahmad'].map((name,i)=>({name,id:'abc'[i],owner:i===0,fix:{lat:29.783+[0,.005,-.004][i],lon:-95.47+[0,-.009,.008][i],t:now()-[0,70,3][i],battery:[86,63,78][i],speed:i===2?67:0,accuracy:8,
  street:['Memorial Drive','School Lane','I-10 · Katy Freeway'][i],city:'Houston',region:'Texas',driving:i===2,limit:i===2?65:null,over:i===2?2:0,bearing:i===2?90:null}})),places:[{id:'home',name:'Home',lat:29.783,lon:-95.47,radius:200}],events:[{msg:'Ahmad · Possible speeding · 67 mph in a 65 mph zone',t:now()-3},{msg:'Maya · Arrived at school',t:now()-300},{msg:'Ahmad · On my way home',t:now()-620}]}
  render()
 }
@@ -45,6 +47,13 @@ function sample(a,d){
  if(a==='place')state.places.push({...d,id:String(Date.now())})
  if(a==='unplace')state.places=state.places.filter(p=>p.id!==d.id)
  if(a==='remove')state.people=state.people.filter(p=>p.id!==d.id)
+ if(a==='approve'||a==='deny'){
+  if(a==='approve'){
+   if(d.pairing!=='123456')throw Error('Try 123456 in the demo')
+   state.people.push({id:'r',name:'Sam',owner:0,fix:null})
+  }
+  state.requests=[]
+ }
  if(a==='invite')return {code:'DEMO-ONLY'}
  if(['pause','erase'].includes(a)){sharing=false;person('a').fix=null}
  if(['chat','check','sos'].includes(a))state.events.unshift({msg:'You · '+(d.msg||(a==='sos'?'SOS (simulation)':'Checked in safely')),t:now()})
@@ -54,12 +63,18 @@ const person=id=>state.people.find(p=>p.id===id),me=()=>person(state.me)
 async function refresh(){
  let e=epoch,r=await api('state')
  if(e!==epoch)return
+ if(r.pending){
+  state=r;page=0;sharing=false;waiting(r);return
+ }
+ if(!r.approvalRequired){
+  state=null;$('nav').innerHTML='';main.innerHTML='<div class="pad"><h2>Server update required</h2><p>Upgrade the Kinway server to enable owner approval.</p><button onclick="refresh()">Retry</button></div>';return
+ }
  state=r;if(!demo)sharing=native.active()
  render()
 }
 async function act(a,d={}){
  await api(a,d)
- if(a==='leave')return home()
+ if(a==='leave'||a==='cancel')return home()
  if(['check','sos','chat'].includes(a))toast(demo?'Simulated in demo':'Added to circle feed')
  await refresh()
 }
@@ -78,6 +93,20 @@ function drivingCard(p){
  ${!old&&f.over>0?`<div class="warn">Possible speeding · ${Math.round(f.over)} mph over the mapped limit</div>`:''}
  <small>${f.limit==null?'No reliable mapped limit.':'Estimated road match. Follow posted signs.'}</small></article>`
 }
+function waiting(r){
+ $('nav').innerHTML='';$('#status').textContent='Pending'
+ main.innerHTML=`<div class="pad"><div class="hero"><h1>Waiting for approval</h1><p>Tell the owner this code in person or through a trusted channel.</p><h1 style="letter-spacing:5px">${esc(r.pairing)}</h1><p>Expires in ${Math.ceil(r.seconds/60)} min</p></div><p>Ask the owner to open Circle, tap Refresh circle and enter your code. Your location is off. You cannot see the circle until approved.</p><button class="full" onclick="refresh()">Check approval</button><button class="full warn" onclick="act('cancel')">Cancel request</button></div>`
+}
+function requests(){
+ if(!me().owner)return ''
+ return `<div class="card"><h2>Join requests · ${state.requests.length}</h2><small>Confirm the person privately. A display name alone does not prove identity. Refresh to check for new requests.</small></div>`+state.requests.map((r,i)=>`<div class="card"><b>${esc(r.name)}</b><small>Expires in ${Math.ceil(r.seconds/60)} min</small><label>${demo?'Demo code is 123456':'Ask the applicant for their code'}<input id="pin${i}" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Six-digit code"></label><div class="row"><button onclick="review(${i},true)">Approve</button><button class="warn" onclick="review(${i},false)">Deny</button></div></div>`).join('')
+}
+async function review(i,approve){
+ let r=state.requests[i],pairing=$('#pin'+i).value.trim()
+ if(approve&&!/^[0-9]{6}$/.test(pairing))return toast('Enter all six digits.')
+ if(!confirm(approve?'Allow '+r.name+' to see shared locations, up to 30 days of history, places and messages?':'Deny this request?'))return
+ await act(approve?'approve':'deny',{id:r.id,pairing})
+}
 function render(){
  $('#status').innerHTML=`<span class="tag">${demo?'Demo · simulated':sharing?'Sharing enabled':'Sharing off'}</span>`
  $('nav').innerHTML=['Map','Places','History','Feed','Circle'].map((n,i)=>`<button class="${page===i?'soft':''}" onclick="go(${i})"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[i]}"/></svg>${n}</button>`).join('')
@@ -86,11 +115,11 @@ function render(){
  return `<div class="line"><span class="avatar" style="--c:${colors[i%4]}">${esc(p.name[0])}</span><div><b>${esc(p.name)}${p.id===state.me&&!demo?' (me)':''}</b><small>${!f?'No position shared':(age>=3?'Stale · ':'')+(age?age+'m ago':Math.max(0,now()-f.t)+'s ago')+' · '+(f.speed==null?'Speed unknown':Math.round(f.speed)+' mph')+(f.battery>=0?' · '+f.battery+'%':'')+'<br>±'+Math.round(f.accuracy)+' m'+(f.street?' · '+esc(f.street):'')}</small></div>${page===0&&f?`<button class="soft" onclick="locate(${i})">Find</button>`:page===4&&me().owner&&p.id!==state.me?`<button class="warn" onclick="removeUser(${i})">Remove</button>`:''}</div>`
  }).join('')
  let html=''
- if(page===0)html=`<div id="map"></div><div class="pad">${drivingCard(person(focusId)||state.people.find(p=>p.fix?.driving)||state.people.find(p=>p.fix))}<h2>My circle · ${state.people.length}</h2>${rows}<button class="full ${sharing?'soft':''}" onclick="toggle()">${sharing?'Pause sharing':'Start sharing'}</button><div class="row"><button class="soft" onclick="act('check')">Check in</button><button class="warn" onclick="sos()">SOS</button></div><small>Feed alerts only. No emergency dispatch. Background alerts require active sharing.</small></div>`
+ if(page===0)html=`<div id="map"></div><div class="pad">${drivingCard(person(focusId)||state.people.find(p=>p.fix?.driving)||state.people.find(p=>p.fix))}${state.requests.length?'<button class="full soft" onclick="go(4)">Review join requests ('+state.requests.length+')</button>':''}<h2>My circle · ${state.people.length}</h2>${rows}<button class="full ${sharing?'soft':''}" onclick="toggle()">${sharing?'Pause sharing':'Start sharing'}</button><div class="row"><button class="soft" onclick="act('check')">Check in</button><button class="warn" onclick="sos()">SOS</button></div><small>Feed alerts only. No emergency dispatch. Background alerts require active sharing.</small></div>`
  if(page===1)html=`<h2>Saved places</h2><p>Arrivals and departures appear in the feed after a boundary crossing.</p>${state.places.map((p,i)=>`<div class="line"><div><b>${esc(p.name)}</b><small>${p.radius} m · ${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}</small></div>${me().owner?`<button class="warn" onclick="act('unplace',{id:state.places[${i}].id})">Delete</button>`:''}</div>`).join('')}${me().owner?`<div class="card"><h2>Add a place</h2><input id="place" placeholder="Place name" maxlength="40"><button class="link" onclick="here()">Use my shared position</button><div class="row"><input id="lat" type="number" placeholder="Latitude"><input id="lon" type="number" placeholder="Longitude"></div><label>Radius in meters (100–5000)<input type="number" id="radius" value="200"></label><button class="full" onclick="savePlace()">Save place</button></div>`:'Only the circle owner can edit places.'}`
  if(page===2)html=`<h2>Location history</h2><select id="member">${state.people.map((p,i)=>`<option value="${i}">${esc(p.name)}</option>`).join('')}</select> <select id="day">${Array.from({length:30},(_,i)=>`<option value="${i}">${i?i+' days ago':'Last 24 hours'}</option>`).join('')}</select><button class="full" onclick="trail()">Show route</button><section></section>`
  if(page===3)html=`<h2>Circle feed</h2><div class="row"><input id="msg" maxlength="500" placeholder="Message your circle"><button style="flex:0" onclick="sendChat()">Send</button></div>${state.events.map(e=>`<div class="card">${esc(e.msg)}<small>${date(e.t)}</small></div>`).join('')||'No updates yet.'}`
- if(page===4)html=`<h2>My circle</h2>${rows}${me().owner?'<button class="full" onclick="invite()">Create one-time invite</button><div id="invite"></div>':''}<button class="full soft" onclick="refresh()">Refresh circle</button><p>Pausing clears your latest position when online. History stays visible for up to 30 days. Leaving deletes your data and transfers ownership to the oldest remaining member. Saved places stay with the circle.</p><button class="full soft" onclick="act('pause')">Stop and clear latest position</button><button class="full warn" onclick="if(confirm('Stop sharing and erase your locations and feed entries?'))act('erase')">Erase my history and messages</button><button class="full warn" onclick="if(confirm('Leave and delete your membership?'))act('leave')">${demo?'Exit demo':'Leave circle'}</button>`
+ if(page===4)html=`<h2>Private circle</h2><button class="full soft" onclick="refresh()">Refresh circle</button>${requests()}${rows}${me().owner?'<button class="full" onclick="invite()">Create one-time invite</button><div id="invite"></div><button class="full soft" onclick="revokeInvite()">Revoke unused invite</button>':''}<p>Pausing clears your latest position when online. History stays visible for up to 30 days. Leaving deletes your data and transfers ownership to the oldest remaining member. Saved places stay with the circle.</p><button class="full soft" onclick="act('pause')">Stop and clear latest position</button><button class="full warn" onclick="if(confirm('Stop sharing and erase your locations and feed entries?'))act('erase')">Erase my history and messages</button><button class="full warn" onclick="if(confirm('Leave and delete your membership?'))act('leave')">${demo?'Exit demo':'Leave circle'}</button>`
  main.innerHTML=page?'<div class="pad">'+html+'</div>':html
  if(!page){if(focusId)center=null;draw()}
 }
@@ -103,7 +132,8 @@ function toggle(){
 function sos(){if(confirm('Post SOS to the circle feed? Delivery may be delayed or missed. This does not call emergency services.'))act('sos')}
 function sendChat(){let msg=$('#msg').value.trim();if(msg)act('chat',{msg})}
 function removeUser(i){if(confirm('Remove this member and delete their history?'))act('remove',{id:state.people[i].id})}
-async function invite(){let r=await api('invite');if($('#invite'))$('#invite').innerHTML='<div class="card"><code>'+esc(r.code)+'</code><small>Share privately with the server address. Expires in 15 minutes. Replaces prior invite.</small></div>'}
+async function revokeInvite(){await act('revoke_invite');toast('Unused invite revoked. Review pending requests separately.')}
+async function invite(){let r=await api('invite');if($('#invite'))$('#invite').innerHTML='<div class="card"><code>'+esc(r.code)+'</code><small>Share privately with the server address. Expires in 15 minutes. Replaces prior invite. After they apply, refresh this screen and verify their six-digit code.</small></div>'}
 function here(){let f=me().fix;if(!f)return toast('Share your position first or enter coordinates.');$('#lat').value=f.lat;$('#lon').value=f.lon}
 function savePlace(){
  let name=$('#place').value.trim(),lat=$('#lat').valueAsNumber,lon=$('#lon').valueAsNumber,radius=$('#radius').valueAsNumber
@@ -142,13 +172,13 @@ function draw(){
  map.innerHTML=html+'<div class="zoom"><button onclick="z=Math.min(18,z+1);draw()">+</button><button onclick="z=Math.max(1,z-1);draw()">−</button><button onclick="center=null;focusId=null;draw()">◎</button></div><span class="credit">'+(demo?'Illustrative map':'© OpenStreetMap contributors · osm.org/copyright')+'</span>'
  map.onpointerdown=e=>{if(e.target.closest('button'))return;map.setPointerCapture(e.pointerId);let a=e.clientX,b=e.clientY;map.onpointerup=u=>{center=[center[0]+(a-u.clientX)/k,center[1]+(b-u.clientY)/k];draw()}}
 }
-window.onresize=draw
+window.onresize=()=>{if(state&&!state.pending)draw()}
 if(native&&native.connected()){main.innerHTML='<div class="pad">Connecting… <button onclick="refresh()">Retry</button></div>';refresh()}else home()
 let polling=false
 setInterval(async()=>{
  if(polling||!state||demo||document.hidden||!(page===0||page===3&&!$('#msg').value&&document.activeElement!==$('#msg')))return
  polling=true
- try{await refresh()}catch(e){if(state&&page===0){render();$('#status').textContent='Offline · last known'}toast(e.message)}finally{polling=false}
+ try{await refresh()}catch(e){if(state&&page===0){if(!state.pending)render();$('#status').textContent='Offline · last known'}toast(e.message)}finally{polling=false}
 },4000)
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state&&!demo&&page===0)refresh()})
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state&&!demo)refresh()})
 </script></body></html>

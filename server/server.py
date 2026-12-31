@@ -7,6 +7,8 @@ def start():
     with closing(sqlite3.connect(DB)) as c:
         c.executescript("""
         pragma journal_mode=WAL;
+        create table if not exists requests(id text primary key, room text, name text, token text unique, pairing text, expiry int);
+        create index if not exists requests_room on requests(room);
         create table if not exists members(id text primary key, room text, name text, token text unique, owner integer, fix text);
         create table if not exists invites(key text primary key, room text, expiry int);
         create table if not exists places(id text primary key, room text, name text, lat real, lon real, radius int);
@@ -40,21 +42,48 @@ def run(d):
             v=float(d[k])
             require(lo<=v<=hi)
             return v
+        if a=='capabilities':
+            return dict(approvalRequired=True)
         if a in ('create','join'):
             token=secrets.token_urlsafe(32)
-            room=key()
+            who=key()
+            name=field('name',30)
             if a=='join':
                 code=digest(field('code',64))
                 r=q('select room from invites where key=? and expiry>?',(code,now)).fetchone()
                 require(r,'Invite expired or already used')
                 room=r[0]
                 q('delete from invites where key=?',(code,))
-            who=key()
-            q('insert into members values(?,?,?,?,?,null)',(who,room,field('name',30),digest(token),a=='create'))
+                pairing=f'{secrets.randbelow(1000000):06d}'
+                q('insert into requests values(?,?,?,?,?,?)',(who,room,name,digest(token),pairing,now+900))
+                return dict(token=token,me=who,pending=True)
+            q('insert into members values(?,?,?,?,1,null)',(who,key(),name,digest(token)))
             return dict(token=token,me=who)
-        m=q('select * from members where token=?',(digest(d['token']),)).fetchone()
-        require(m,'Access revoked')
+        session=digest(d['token'])
+        m=q('select * from members where token=?',(session,)).fetchone()
+        if not m:
+            req=q('select id,pairing,expiry from requests where token=? and expiry>?',(session,now)).fetchone()
+            require(req,'Access revoked')
+            if a=='cancel':
+                q('delete from requests where id=?',(req['id'],))
+                return dict(ok=True)
+            require(a=='state','Waiting for owner approval')
+            return dict(pending=True,pairing=req['pairing'],seconds=req['expiry']-now)
         room,who=m['room'],m['id']
+        if a=='cancel':
+            raise ValueError('Already approved. Refresh and leave the circle to exit.')
+        if a in ('approve','deny','revoke_invite'):
+            require(m['owner'],'Only the owner can review requests')
+            if a=='revoke_invite':
+                q('delete from invites where room=?',(room,))
+                return dict(ok=True)
+            req=q('select * from requests where id=? and room=? and expiry>?',(d['id'],room,now)).fetchone()
+            require(req,'Request is no longer available')
+            if a=='approve':
+                require(secrets.compare_digest(req['pairing'],str(d.get('pairing',''))),'The code does not match')
+                q('insert into members values(?,?,?,?,0,null)',(req['id'],room,req['name'],req['token']))
+            q('delete from requests where id=?',(req['id'],))
+            return dict(ok=True)
         def event(kind,msg):
             q('insert into events(room,member,t,kind,msg) values(?,?,?,?,?)',(room,who,now,kind,m['name']+' · '+msg))
         def member():
@@ -71,7 +100,8 @@ def run(d):
             people=[dict(r) for r in q('select id,name,owner,fix from members where room=?',(room,))]
             for p in people:
                 p['fix']=json.loads(p['fix']) if p['fix'] else None
-            return dict(me=who,people=people,places=[dict(r) for r in q('select * from places where room=?',(room,))],
+            requests=[dict(r) for r in q('select id,name,expiry-? as seconds from requests where room=? and expiry>? order by rowid',(now,room,now))] if m['owner'] else []
+            return dict(me=who,people=people,requests=requests,approvalRequired=True,places=[dict(r) for r in q('select * from places where room=?',(room,))],
                 events=[dict(r) for r in q('select * from events where room=? and t>=? order by id desc limit 100',(room,cutoff))])
         elif a=='history':
             target=member()['id']
@@ -139,6 +169,7 @@ def run(d):
                 q('delete from members where id=?',(target,))
                 q('delete from invites where room=?',(room,))
                 if a=='leave' and m['owner']:
+                    q('delete from requests where room=?',(room,))
                     new=q('select id from members where room=? order by rowid limit 1',(room,)).fetchone()
                     if new:q('update members set owner=1 where id=?',(new[0],))
                     else:q('delete from places where room=?',(room,))
@@ -149,6 +180,7 @@ def clean():
         now=int(time.time())
         for table in ('points','events'):c.execute('delete from '+table+' where t<?',(now-2592000,))
         c.execute('delete from invites where expiry<=?',(now,))
+        c.execute('delete from requests where expiry<=?',(now,))
         c.execute("update members set fix=null where json_extract(fix,'$.t')<?",(now-86400,))
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):

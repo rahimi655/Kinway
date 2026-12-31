@@ -8,6 +8,7 @@ class Circle(unittest.TestCase):
         self.a=server.run(dict(action='create',name='A'))
         self.code=self.do('invite')['code']
         self.b=server.run(dict(action='join',name='B',code=self.code))
+        self.do('approve',id=self.b['me'],pairing=self.do('state',self.b)['pairing'])
     def do(self,action,user=None,**fields):
         return server.run(dict(action=action,token=(user or self.a)['token'],**fields))
     def test_invite(self):

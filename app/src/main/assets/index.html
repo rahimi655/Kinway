@@ -1,0 +1,154 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https://tile.openstreetmap.org; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Kinway</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:640px;background:#f5f7f6;color:#172f35;font:15px/1.45 system-ui,sans-serif}header,.row,nav,.line{display:flex;align-items:center;gap:10px}header{padding:17px 18px;justify-content:space-between;background:white}header b{font-size:23px;letter-spacing:-1px}b,button{font-weight:650}small,.sub{display:block;color:#587076;font-size:13px}button,input{font:inherit;border:none;border-radius:15px;padding:13px 15px}button{background:#006e60;color:white;font-weight:600;cursor:pointer}button:active{opacity:.68}input{width:100%;background:white;border:1px solid #cddbd9;margin:5px 0 10px;color:inherit}h1,h2,p{margin:0 0 12px}h1{font-size:33px;line-height:1.14;letter-spacing:-1.4px}h2{font-size:20px;letter-spacing:-.5px}.tag,.soft{color:#046959;background:#d9f4e8}.tag{padding:6px 11px;border-radius:50px;font-weight:650;font-size:12px}.warn{color:#a72e44;background:#ffe5e7}.pad{padding:18px}.card,.line{background:white;padding:15px;border-radius:19px;margin-bottom:9px;overflow-wrap:anywhere}.line div{flex:1;min-width:0}.line button{padding:9px 11px}.row>*{flex:1}.row{margin:12px 0}.full{width:100%;margin:5px 0}.avatar,.marker{width:42px;height:42px;border-radius:50%;background:var(--c);color:white;display:grid;place-items:center;font-weight:bold}.marker{position:absolute;transform:translate(-50%,-90%);border:3px solid white;box-shadow:0 3px 7px #18373742;border-bottom-right-radius:8px;padding:0}#map{position:relative;overflow:hidden;height:36vh;min-height:230px;background:#e4ebe5;touch-action:none}#map img{position:absolute;width:256px;height:256px}.zoom{position:absolute;right:12px;top:12px;display:grid;gap:5px}.zoom button{color:#153532;background:white;padding:7px 14px;font-size:20px}.credit{position:absolute;bottom:0;right:0;background:#fffd;padding:2px 6px;font-size:11px}nav{position:fixed;bottom:0;width:100%;max-width:640px;background:white;border-top:1px solid #dae5e1;gap:0;padding:6px}nav button{flex:1;background:white;color:#587076;font-size:12px;padding:8px 0}nav svg{display:block;margin:0 auto 3px}main{padding-bottom:85px}#toast{position:fixed;bottom:90px;left:5%;width:90%;padding:14px;background:#17363a;color:white;border-radius:14px;pointer-events:none}#toast:empty,nav:empty{display:none}.hero{background:#123d40;padding:25px 22px;border-radius:26px;color:white;margin-bottom:20px}.hero p{color:#cef0e5}.link{background:none;color:#036859;padding:6px 0}label{font-weight:600;font-size:13px}code{user-select:all;font-size:18px}svg{vertical-align:middle}
+.drive{background:#133e40;color:white;padding:17px;border-radius:20px;margin-bottom:12px}.drive small{color:#c0dfd9}.drive .row{margin:8px 0}.drive strong{font-size:36px;letter-spacing:-1px}.drive .sign{flex:none;background:white;color:#172f35;border-radius:9px;border:2px solid #172f35;outline:2px solid white;text-align:center;line-height:1.1;padding:5px 10px;font-size:11px;font-weight:bold}.sign b{display:block;font-size:26px}.drive .warn{padding:8px 12px;border-radius:10px;font-size:14px;font-weight:650}.drive h2{margin-bottom:1px}.drive .row div{min-width:0;overflow-wrap:anywhere}.drive .tag{flex:none}select{padding:8px;border-radius:10px;max-width:48%}
+</style></head><body><header><b><svg width="29" height="32" viewBox="0 0 30 34"><path fill="#008474" d="M15 33Q1 21 1 14a14 14 0 1 1 28 0Q29 21 15 33"/><circle cx="15" cy="14" r="6" fill="#b4f1ce"/></svg> Kinway</b><span id="status"></span></header><main></main><nav></nav><div id="toast" role="status"></div>
+<script>
+const $=s=>document.querySelector(s),main=$('main'),native=window.Device,colors=['#087e70','#7050ac','#ca6737','#3467ad']
+let state,demo=false,page=0,focusId,center,z=14,historyPoints=[],serial=0,pending={},timeout,sharing=false,epoch=0
+const esc=s=>String(s).replace(/[&<>"']/g,x=>'&#'+x.charCodeAt(0)+';')
+const now=()=>Math.floor(Date.now()/1000)
+function toast(t){$('#toast').textContent=t;clearTimeout(timeout);timeout=setTimeout(()=>$('#toast').textContent='',4500)}
+function receive(id,str){pending[id](JSON.parse(str));delete pending[id]}
+async function api(action,data={}){
+ if(demo)return sample(action,data)
+ if(!native)throw Error('Live mode requires the Android app.')
+ let id=++serial,r=await new Promise(done=>{pending[id]=done;native.send(id,JSON.stringify({...data,action}))})
+ if(r.error){if(r.error==='Access revoked')home();throw Error(r.error)}
+ return r
+}
+window.onunhandledrejection=e=>toast(e.reason.message)
+function home(){
+ epoch++;demo=false;state=null;center=null;focusId=null;page=0;historyPoints=[];$('nav').innerHTML='';$('#status').textContent='Private circles'
+ main.innerHTML=`<div class="pad"><div class="hero"><h1>Stay close,<br>wherever you go.</h1><p>See your people on one map. You choose when to share.</p><button class="soft" onclick="preview()">Explore a sample circle →</button></div>
+ <h2>Set up your circle</h2><label>Trusted server<input id="host" type="url" placeholder="https://family.example.org"></label><label>Your name<input id="name" maxlength="30" placeholder="First name"></label>
+ <button class="full" onclick="setup(false)">Create a circle</button><input id="code" placeholder="One-time invitation code"><button class="full soft" onclick="setup(true)">Join with code</button><p class="sub">Use a Kinway server you trust. The operator can read your data. Members can see shared locations, places, messages and up to 30 days of history. Sharing starts off. Android address lookup may share coordinates with the device geocoder. Map tiles from OpenStreetMap reveal the viewed area to its provider.</p></div>`
+}
+async function setup(join){
+ let host=$('#host').value.trim().replace(/\/$/,''),name=$('#name').value.trim(),code=$('#code').value.trim()
+ if(!/^https:\/\/[\w.-]+(:\d+)?$/.test(host)||!name||join&&!code)return toast('Enter a valid HTTPS origin, name and any required invite.')
+ if(window.connecting)return
+ window.connecting=true
+ try{await api(join?'join':'create',{name,host,code});await refresh()}finally{window.connecting=false}
+}
+function preview(){
+ demo=true;sharing=false
+ state={me:'a',people:['You','Maya','Ahmad'].map((name,i)=>({name,id:'abc'[i],owner:i===0,fix:{lat:29.783+[0,.005,-.004][i],lon:-95.47+[0,-.009,.008][i],t:now()-[0,70,3][i],battery:[86,63,78][i],speed:i===2?67:0,accuracy:8,
+ street:['Memorial Drive','School Lane','I-10 · Katy Freeway'][i],city:'Houston',region:'Texas',driving:i===2,limit:i===2?65:null,over:i===2?2:0,bearing:i===2?90:null}})),places:[{id:'home',name:'Home',lat:29.783,lon:-95.47,radius:200}],events:[{msg:'Ahmad · Possible speeding · 67 mph in a 65 mph zone',t:now()-3},{msg:'Maya · Arrived at school',t:now()-300},{msg:'Ahmad · On my way home',t:now()-620}]}
+ render()
+}
+function sample(a,d){
+ if(a==='state')return state
+ if(a==='history'){let f=person(d.id).fix;return {points:f?Array.from({length:12},(_,i)=>({...f,t:now()-86400*d.day-i*90,lat:f.lat+i*.0004,lon:f.lon-i*.0006,speed:i*3})).reverse():[]}}
+ if(a==='place')state.places.push({...d,id:String(Date.now())})
+ if(a==='unplace')state.places=state.places.filter(p=>p.id!==d.id)
+ if(a==='remove')state.people=state.people.filter(p=>p.id!==d.id)
+ if(a==='invite')return {code:'DEMO-ONLY'}
+ if(['pause','erase'].includes(a)){sharing=false;person('a').fix=null}
+ if(['chat','check','sos'].includes(a))state.events.unshift({msg:'You · '+(d.msg||(a==='sos'?'SOS (simulation)':'Checked in safely')),t:now()})
+ return {}
+}
+const person=id=>state.people.find(p=>p.id===id),me=()=>person(state.me)
+async function refresh(){
+ let e=epoch,r=await api('state')
+ if(e!==epoch)return
+ state=r;if(!demo)sharing=native.active()
+ render()
+}
+async function act(a,d={}){
+ await api(a,d)
+ if(a==='leave')return home()
+ if(['check','sos','chat'].includes(a))toast(demo?'Simulated in demo':'Added to circle feed')
+ await refresh()
+}
+function go(n){page=n;historyPoints=[];center=null;render();scrollTo(0,0)}
+const icons=['M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2z M9 3v16 M15 5v16','M12 22Q3 14 4 9a8 8 0 1 1 16 0Q21 14 12 22 M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0','M3 11a9 9 0 1 1 2 7 M3 4v7h6 M12 7v6l4 2','M3 4h18v13H9l-6 4z M7 9h10 M7 13h6','M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 7 0 0 1 16 0']
+const directions=['Northbound','Northeast','Eastbound','Southeast','Southbound','Southwest','Westbound','Northwest']
+function drivingCard(p){
+ let f=p?.fix
+ if(!f)return ''
+ let age=Math.max(0,now()-f.t),old=age>15,heading=f.bearing==null?'':directions[Math.round(f.bearing/45)%8]
+ let location=[f.city,f.region].filter(Boolean).join(', ')
+ return `<article class="drive"><div class="row"><div><b>${esc(p.name)}</b> · ${old?'Last reading':f.driving?'Likely driving':f.speed==null?'Speed unknown':f.speed>=3?'Moving':'Stopped'}</div><small>${age}s ago</small></div>
+ <div class="row"><div><strong>${f.speed==null?'—':Math.round(f.speed)}</strong> mph<small>${heading||'Direction unavailable'}</small></div>
+ <div class="sign">SPEED<br>LIMIT<b>${f.limit==null?'—':Math.round(f.limit)}</b></div></div>
+ <h2>${esc(f.street||'Street unavailable')}</h2><small>${esc(location||'City unavailable')} · ${f.battery>=0?f.battery+'% battery':'Battery unknown'}</small>
+ ${!old&&f.over>0?`<div class="warn">Possible speeding · ${Math.round(f.over)} mph over the mapped limit</div>`:''}
+ <small>${f.limit==null?'No reliable mapped limit.':'Estimated road match. Follow posted signs.'}</small></article>`
+}
+function render(){
+ $('#status').innerHTML=`<span class="tag">${demo?'Demo · simulated':sharing?'Sharing enabled':'Sharing off'}</span>`
+ $('nav').innerHTML=['Map','Places','History','Feed','Circle'].map((n,i)=>`<button class="${page===i?'soft':''}" onclick="go(${i})"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[i]}"/></svg>${n}</button>`).join('')
+ const rows=state.people.map((p,i)=>{
+ let f=p.fix,age=f?Math.max(0,Math.floor((now()-f.t)/60)):0
+ return `<div class="line"><span class="avatar" style="--c:${colors[i%4]}">${esc(p.name[0])}</span><div><b>${esc(p.name)}${p.id===state.me&&!demo?' (me)':''}</b><small>${!f?'No position shared':(age>=3?'Stale · ':'')+(age?age+'m ago':Math.max(0,now()-f.t)+'s ago')+' · '+(f.speed==null?'Speed unknown':Math.round(f.speed)+' mph')+(f.battery>=0?' · '+f.battery+'%':'')+'<br>±'+Math.round(f.accuracy)+' m'+(f.street?' · '+esc(f.street):'')}</small></div>${page===0&&f?`<button class="soft" onclick="locate(${i})">Find</button>`:page===4&&me().owner&&p.id!==state.me?`<button class="warn" onclick="removeUser(${i})">Remove</button>`:''}</div>`
+ }).join('')
+ let html=''
+ if(page===0)html=`<div id="map"></div><div class="pad">${drivingCard(person(focusId)||state.people.find(p=>p.fix?.driving)||state.people.find(p=>p.fix))}<h2>My circle · ${state.people.length}</h2>${rows}<button class="full ${sharing?'soft':''}" onclick="toggle()">${sharing?'Pause sharing':'Start sharing'}</button><div class="row"><button class="soft" onclick="act('check')">Check in</button><button class="warn" onclick="sos()">SOS</button></div><small>Feed alerts only. No emergency dispatch. Background alerts require active sharing.</small></div>`
+ if(page===1)html=`<h2>Saved places</h2><p>Arrivals and departures appear in the feed after a boundary crossing.</p>${state.places.map((p,i)=>`<div class="line"><div><b>${esc(p.name)}</b><small>${p.radius} m · ${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}</small></div>${me().owner?`<button class="warn" onclick="act('unplace',{id:state.places[${i}].id})">Delete</button>`:''}</div>`).join('')}${me().owner?`<div class="card"><h2>Add a place</h2><input id="place" placeholder="Place name" maxlength="40"><button class="link" onclick="here()">Use my shared position</button><div class="row"><input id="lat" type="number" placeholder="Latitude"><input id="lon" type="number" placeholder="Longitude"></div><label>Radius in meters (100–5000)<input type="number" id="radius" value="200"></label><button class="full" onclick="savePlace()">Save place</button></div>`:'Only the circle owner can edit places.'}`
+ if(page===2)html=`<h2>Location history</h2><select id="member">${state.people.map((p,i)=>`<option value="${i}">${esc(p.name)}</option>`).join('')}</select> <select id="day">${Array.from({length:30},(_,i)=>`<option value="${i}">${i?i+' days ago':'Last 24 hours'}</option>`).join('')}</select><button class="full" onclick="trail()">Show route</button><section></section>`
+ if(page===3)html=`<h2>Circle feed</h2><div class="row"><input id="msg" maxlength="500" placeholder="Message your circle"><button style="flex:0" onclick="sendChat()">Send</button></div>${state.events.map(e=>`<div class="card">${esc(e.msg)}<small>${date(e.t)}</small></div>`).join('')||'No updates yet.'}`
+ if(page===4)html=`<h2>My circle</h2>${rows}${me().owner?'<button class="full" onclick="invite()">Create one-time invite</button><div id="invite"></div>':''}<button class="full soft" onclick="refresh()">Refresh circle</button><p>Pausing clears your latest position when online. History stays visible for up to 30 days. Leaving deletes your data and transfers ownership to the oldest remaining member. Saved places stay with the circle.</p><button class="full soft" onclick="act('pause')">Stop and clear latest position</button><button class="full warn" onclick="if(confirm('Stop sharing and erase your locations and feed entries?'))act('erase')">Erase my history and messages</button><button class="full warn" onclick="if(confirm('Leave and delete your membership?'))act('leave')">${demo?'Exit demo':'Leave circle'}</button>`
+ main.innerHTML=page?'<div class="pad">'+html+'</div>':html
+ if(!page){if(focusId)center=null;draw()}
+}
+function toggle(){
+ if(sharing)return act('pause')
+ if(!confirm('Share your location, road, speed, direction and battery with every circle member while the app is in the background? The device geocoder may receive your location. History is kept for up to 30 days. Pause from the notification or map.'))return
+ if(demo){sharing=true;me().fix={lat:29.783,lon:-95.47,t:now(),battery:86,speed:0,accuracy:10};render()}
+ else{native.start();setTimeout(()=>refresh(),2000)}
+}
+function sos(){if(confirm('Post SOS to the circle feed? Delivery may be delayed or missed. This does not call emergency services.'))act('sos')}
+function sendChat(){let msg=$('#msg').value.trim();if(msg)act('chat',{msg})}
+function removeUser(i){if(confirm('Remove this member and delete their history?'))act('remove',{id:state.people[i].id})}
+async function invite(){let r=await api('invite');if($('#invite'))$('#invite').innerHTML='<div class="card"><code>'+esc(r.code)+'</code><small>Share privately with the server address. Expires in 15 minutes. Replaces prior invite.</small></div>'}
+function here(){let f=me().fix;if(!f)return toast('Share your position first or enter coordinates.');$('#lat').value=f.lat;$('#lon').value=f.lon}
+function savePlace(){
+ let name=$('#place').value.trim(),lat=$('#lat').valueAsNumber,lon=$('#lon').valueAsNumber,radius=$('#radius').valueAsNumber
+ if(!(name&&Math.abs(lat)<=90&&Math.abs(lon)<=180&&radius>=100&&radius<=5000))return toast('Check the name, coordinates and radius.')
+ act('place',{name,lat,lon,radius})
+}
+const date=t=>new Date(t*1000).toLocaleString()
+async function trail(){
+ let s=$('section'),r=await api('history',{id:state.people[$('#member').value].id,day:+$('#day').value})
+ if(s!==$('section'))return
+ historyPoints=r.points;center=null
+ if(!historyPoints.length){s.innerHTML='No samples during this period.';return}
+ let peaks=historyPoints.map(f=>f.peak??f.speed).filter(v=>v!=null)
+ s.innerHTML='<div id="map"></div><p>'+historyPoints.length+' samples · Peak reported speed '+(peaks.length?Math.round(Math.max(...peaks))+' mph':'unavailable')+'</p>'+historyPoints.slice().reverse().map(f=>'<div class="card">'+date(f.t)+'<small>'+f.lat.toFixed(5)+', '+f.lon.toFixed(5)+' · '+(f.speed==null?'—':Math.round(f.speed))+' mph</small></div>').join('')
+ draw()
+}
+function locate(i){focusId=state.people[i].id;center=null;render()}
+function xy(f){return [(f.lon+180)/360,(1-Math.asinh(Math.tan(Math.max(-85,Math.min(85,f.lat))*Math.PI/180))/Math.PI)/2]}
+function draw(){
+ let map=$('#map');if(!map)return
+ let w=map.clientWidth,h=map.clientHeight,route=page===2,pts=route?historyPoints:state.people.map(p=>p.fix).filter(Boolean)
+ if(!pts.length){map.innerHTML='<div class="pad">No shared positions yet. Start sharing outdoors with device location enabled.</div>';return}
+ if(!center){
+ let coords=pts.map(xy),xs=coords.map(p=>p[0]),ys=coords.map(p=>p[1]),left=Math.min(...xs),top=Math.min(...ys),dx=Math.max(...xs)-left,dy=Math.max(...ys)-top
+ let selected=!route&&person(focusId)?.fix
+ center=selected?xy(selected):[left+dx/2,top+dy/2]
+ z=selected?15:Math.max(1,Math.min(16,Math.floor(Math.log2(Math.min((w-100)/dx,(h-100)/dy)/256))))
+ }
+ let n=2**z,k=n*256,x=center[0]*k-w/2,y=center[1]*k-h/2
+ function pos(f){let [a,b]=xy(f);return [a*k-x,b*k-y]}
+ let html=''
+ if(demo)html='<svg width="100%" height="100%"><defs><pattern id="grid" width="83" height="50" patternTransform="rotate(-18)" patternUnits="userSpaceOnUse"><rect width="83" height="50" fill="#e6ebdf" stroke="white" stroke-width="6"/><rect x="8" y="9" width="32" height="13" rx="2" fill="#d4dfcd"/></pattern></defs><rect width="100%" height="100%" fill="url(#grid)"/><path d="M-10 30 Q130 240 250 140 T700 260" stroke="#a7dbe6" fill="none" stroke-width="19"/></svg>'
+ else for(let a=Math.floor(x/256);a<=(x+w)/256;a++)for(let b=Math.max(0,Math.floor(y/256));b<Math.min(n,(y+h)/256);b++)html+=`<img alt="" style="left:${a*256-x}px;top:${b*256-y}px" src="https://tile.openstreetmap.org/${z}/${(a%n+n)%n}/${b}.png">`
+ if(route)html+=`<svg style="position:absolute;inset:0" width="100%" height="100%"><polyline fill="none" stroke="#066f66" stroke-width="4" points="${pts.map(pos).join(' ')}"/>${[pts[0],pts[pts.length-1]].map(f=>`<circle cx="${pos(f)[0]}" cy="${pos(f)[1]}" r="6" fill="#143e42"/>`).join('')}</svg>`
+ else state.people.forEach((p,i)=>{if(p.fix){let [l,t]=pos(p.fix);html+=`<button class="marker" style="left:${l}px;top:${t}px;--c:${colors[i%4]}" onclick="locate(${i})">${esc(p.name[0])}</button>`}})
+ map.innerHTML=html+'<div class="zoom"><button onclick="z=Math.min(18,z+1);draw()">+</button><button onclick="z=Math.max(1,z-1);draw()">−</button><button onclick="center=null;focusId=null;draw()">◎</button></div><span class="credit">'+(demo?'Illustrative map':'© OpenStreetMap contributors · osm.org/copyright')+'</span>'
+ map.onpointerdown=e=>{if(e.target.closest('button'))return;map.setPointerCapture(e.pointerId);let a=e.clientX,b=e.clientY;map.onpointerup=u=>{center=[center[0]+(a-u.clientX)/k,center[1]+(b-u.clientY)/k];draw()}}
+}
+window.onresize=draw
+if(native&&native.connected()){main.innerHTML='<div class="pad">Connecting… <button onclick="refresh()">Retry</button></div>';refresh()}else home()
+let polling=false
+setInterval(async()=>{
+ if(polling||!state||demo||document.hidden||!(page===0||page===3&&!$('#msg').value&&document.activeElement!==$('#msg')))return
+ polling=true
+ try{await refresh()}catch(e){if(state&&page===0){render();$('#status').textContent='Offline · last known'}toast(e.message)}finally{polling=false}
+},4000)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state&&!demo&&page===0)refresh()})
+</script></body></html>

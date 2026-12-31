@@ -1,0 +1,12 @@
+local.properties
+.gradle/
+build/
+*.db*
+__pycache__/
+*.jks
+*.keystore
+
+*.osm
+*.pbf
+*.building
+.venv/
